@@ -1,0 +1,1 @@
+{"root":["./src/app.tsx","./src/main.tsx","./src/vite-env.d.ts","./src/components/sidebar.tsx","./src/components/ui/button.tsx","./src/components/ui/card.tsx","./src/lib/api.ts","./src/lib/utils.ts","./src/pages/compliance.tsx","./src/pages/copilot.tsx","./src/pages/dashboard.tsx","./src/pages/documents.tsx"],"errors":true,"version":"5.9.3"}
