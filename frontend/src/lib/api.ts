@@ -144,27 +144,37 @@ async function streamChat(
   const decoder = new TextDecoder();
   let buffer = "";
 
+  const handleFrame = (frame: string) => {
+    const dataLine = frame.split("\n").find((l) => l.startsWith("data:"));
+    if (!dataLine) return;
+    const json = dataLine.slice(5).trim();
+    if (!json) return;
+    try {
+      onEvent(JSON.parse(json) as ChatEvent);
+    } catch (e) {
+      console.warn("[streamChat] skipped malformed SSE frame:", e);
+    }
+  };
+
   for (;;) {
     const { value, done } = await reader.read();
-    if (done) break;
+    if (done) {
+      // Drain any complete frame still sitting in the buffer — the final
+      // event sometimes arrives without a trailing blank line before close.
+      if (buffer.trim()) {
+        for (const frame of buffer.replace(/\r\n/g, "\n").split("\n\n")) handleFrame(frame);
+        buffer = "";
+      }
+      break;
+    }
     buffer += decoder.decode(value, { stream: true });
 
     // SSE frames are separated by a blank line; each frame has `data:` lines.
-    const frames = buffer.split("\n\n");
+    // sse-starlette emits \r\n line endings — normalise before splitting, or
+    // no frames match and the stream renders as empty.
+    const frames = buffer.replace(/\r\n/g, "\n").split("\n\n");
     buffer = frames.pop() ?? "";
-    for (const frame of frames) {
-      const dataLine = frame
-        .split("\n")
-        .find((l) => l.startsWith("data:"));
-      if (!dataLine) continue;
-      const json = dataLine.slice(5).trim();
-      if (!json) continue;
-      try {
-        onEvent(JSON.parse(json) as ChatEvent);
-      } catch {
-        /* ignore malformed frame */
-      }
-    }
+    for (const frame of frames) handleFrame(frame);
   }
 }
 

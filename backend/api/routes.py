@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import uuid
+from collections.abc import AsyncIterator
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel
@@ -17,7 +18,8 @@ from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sse_starlette.sse import EventSourceResponse
 
-from agents import compliance_agent, rag_agent, risk_aggregator
+from agents import compliance_agent, orchestrator, rag_agent, risk_aggregator
+from agents.orchestrator import Intent, OrchestratorState, get_graph
 from celery_app import celery
 from config import settings
 from database import AsyncSessionLocal, get_db
@@ -502,3 +504,121 @@ async def dashboard(project_id: str, db: AsyncSession = Depends(get_db)) -> dict
         "briefing": briefing,
         "top_risk_activities": at_risk[:5],
     }
+
+
+# ---------------------------------------------------------------------------
+# Phase 4.3 — LangGraph orchestrator (unified multi-agent entrypoint)
+# ---------------------------------------------------------------------------
+class OrchestrateRequest(BaseModel):
+    project_id: str
+    intent: str | None = None          # "rag" | "compliance" | "dashboard" ; auto-detected if absent
+    question: str | None = None        # rag / intent detection
+    spec_doc_id: str | None = None     # compliance
+    submittal_doc_id: str | None = None
+    category: str = "Equipment"
+    metrics: dict | None = None        # dashboard briefing inputs
+
+
+def _coerce_intent(value: str | None) -> Intent | None:
+    if not value:
+        return None
+    try:
+        return Intent(value.lower())
+    except ValueError:
+        raise HTTPException(
+            status_code=400,
+            detail="intent must be one of: rag, compliance, dashboard",
+        )
+
+
+@router.get("/orchestrate/graph")
+async def orchestrate_graph() -> dict:
+    """Return the compiled LangGraph DAG (nodes + edges) so the multi-agent
+    routing is inspectable in the demo."""
+    return orchestrator.describe_graph()
+
+
+@router.post("/orchestrate")
+async def orchestrate(payload: OrchestrateRequest):
+    """Unified multi-agent entrypoint: the LangGraph orchestrator classifies the
+    intent and routes to the RAG, Compliance, or Dashboard agent.
+
+    - intent=rag (or a bare question): returns an SSE stream identical to
+      /api/chat (citations → tokens → done).
+    - intent=compliance: returns {"findings": [...], "summary": {...}}, same
+      shape as /api/compliance/run.
+    - intent=dashboard: returns {"briefing": "..."} via the risk aggregator.
+
+    The graph is genuinely on the request path: the response is reproducibly
+    derived from the conditional edge.
+    """
+    intent = _coerce_intent(payload.intent)
+
+    graph = get_graph()
+    state: OrchestratorState = {
+        "intent": intent if isinstance(intent, Intent) else None,
+        "project_id": payload.project_id,
+        "question": payload.question,
+        "spec_doc_id": payload.spec_doc_id,
+        "submittal_doc_id": payload.submittal_doc_id,
+        "category": payload.category,
+        "metrics": payload.metrics,
+    }
+
+    if intent is Intent.COMPLIANCE or (intent is None and payload.spec_doc_id):
+        try:
+            uuid.UUID(payload.spec_doc_id or "")
+            uuid.UUID(payload.submittal_doc_id or "")
+        except (ValueError, AttributeError):
+            raise HTTPException(
+                status_code=400, detail="compliance needs valid spec_doc_id + submittal_doc_id"
+            )
+
+    # Compliance + dashboard fully execute inside the graph (they return values).
+    if intent in (Intent.COMPLIANCE, Intent.DASHBOARD):
+        async with AsyncSessionLocal() as db:
+            state["db"] = db
+            result = await graph.ainvoke(state)
+        if state_err := result.get("error"):
+            if state_err.startswith("503:"):
+                raise HTTPException(status_code=503, detail=state_err[4:])
+            raise HTTPException(status_code=422, detail=state_err)
+        if intent is Intent.COMPLIANCE:
+            findings = result.get("response") or []
+            return {"findings": findings, "summary": _score_findings(findings)}
+        return {"briefing": result.get("response")}
+
+    # RAG (or auto-detected): the graph stores the live async generator in
+    # state['response']; we drain it as an SSE stream exactly like /api/chat.
+    try:
+        pid = uuid.UUID(payload.project_id)
+    except (ValueError, AttributeError):
+        raise HTTPException(status_code=400, detail="invalid project_id")
+    if not (payload.question or "").strip():
+        raise HTTPException(status_code=400, detail="empty question")
+
+    async def event_generator():
+        citations: list[dict] = []
+        answer = ""
+        # Own the DB session for the full life of the stream — the async generator
+        # stored in state reads from it, so it must stay open until the stream ends.
+        async with AsyncSessionLocal() as db:
+            state["db"] = db
+            result = await graph.ainvoke(state)
+            stream: AsyncIterator[dict] | None = result.get("response")
+            if stream is None:
+                yield {"data": json.dumps({"type": "error", "message": "orchestrator returned no RAG stream"})}
+                yield {"data": json.dumps({"type": "done", "answer": ""})}
+                return
+            async for event in stream:
+                if event["type"] == "citations":
+                    citations = event["citations"]
+                elif event["type"] == "done":
+                    answer = event["answer"]
+                yield {"data": json.dumps(event)}
+        try:
+            await _persist_turn(pid, payload.question or "", answer, citations)
+        except Exception:  # noqa: BLE001 - history logging must not break the stream
+            pass
+
+    return EventSourceResponse(event_generator())

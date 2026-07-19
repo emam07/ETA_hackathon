@@ -62,6 +62,10 @@ export function Compliance() {
     if (!projectId || !specId || !submittalId) return;
     setBusy(true);
     setError(null);
+    // Clear the previous run's findings up front so a failed new run never
+    // shows stale rows under a mismatched spec/submittal header.
+    setFindings([]);
+    setSummary(null);
     try {
       const res = await api.runCompliance({
         project_id: projectId,
