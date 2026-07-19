@@ -1,19 +1,27 @@
 """
-xAI Grok API wrapper (spec section 3.2).
+LLM client — provider-agnostic, OpenAI-compatible (spec section 3.2).
 
-Grok exposes an OpenAI-compatible REST API, so we use the `openai` SDK
-pointed at the xAI base URL. This module provides:
+Any OpenAI-compatible chat API works here by changing three env vars:
+  * LLM_API_KEY / LLM_BASE_URL / LLM_MODEL
+Default: NVIDIA AI Foundry free tier with `mistralai/mistral-small-4-119b-2603`
+(fast, returns clean JSON). Legacy `GROK_API_KEY` / `GROK_BASE_URL` /
+`GROK_MODEL` are still honoured if `LLM_API_KEY` is unset (see config.py).
 
-  * ``get_client()``     — cached OpenAI client pointed at the xAI base URL.
+This module provides:
+  * ``get_client()``     — cached OpenAI client pointed at the chosen base URL.
   * ``chat()``           — one-shot completion, returns the full text.
   * ``stream_chat()``    — generator yielding text deltas for SSE streaming.
   * ``GrokUnavailable``  — raised when the API is unreachable / unauthorised
-                            (e.g. the team has no credits yet, HTTP 403). The
-                            agents catch this so retrieval still works and the
-                            UI degrades gracefully instead of 500-ing.
+                            or out of credits. The agents catch this so the
+                            RAG copilot still returns citations and the
+                            dashboard falls back to a deterministic briefing
+                            instead of 500-ing.
+
+The class is still named ``GrokUnavailable`` for backward compat with the three
+agents and the route that catch it; think of it as "LLMUnavailable".
 
 Both call helpers are synchronous (the openai SDK's blocking client). The RAG
-path calls them from a worker thread so the FastAPI event loop is never blocked
+path calls them from a worker thread so the FastAPI event loop never blocks
 (see ``rag_agent.answer_stream``).
 """
 from __future__ import annotations
@@ -30,33 +38,36 @@ logger = logging.getLogger(__name__)
 
 
 class GrokUnavailable(RuntimeError):
-    """The Grok API could not be reached or refused the request.
+    """The LLM API could not be reached or refused the request.
 
-    Most commonly a 403 ("newly created team doesn't have any credits") while
-    waiting on a top-up, but also covers network errors and bad keys. Carries a
-    human-readable message the UI can surface verbatim.
+    Most commonly a 403 ("team doesn't have any credits") on a free tier, but
+    also covers network errors and bad keys. Carries a human-readable message
+    the UI can surface verbatim.
     """
 
 
 @lru_cache
 def get_client() -> OpenAI:
     return OpenAI(
-        api_key=settings.grok_api_key,
-        base_url=settings.grok_base_url,
-        timeout=60.0,
-        max_retries=1,
+        api_key=settings.effective_llm_api_key or "missing",
+        base_url=settings.effective_llm_base_url,
+        timeout=120.0,
+        max_retries=0,
     )
 
 
 def _friendly_error(exc: Exception) -> GrokUnavailable:
     msg = str(exc)
-    if "credit" in msg.lower() or "403" in msg or "permission" in msg.lower():
+    low = msg.lower()
+    if "credit" in low or "403" in msg or "permission" in low or "quota" in low:
         return GrokUnavailable(
-            "The Grok API rejected the request — the xAI team has no credits or "
-            "licences yet. Add credits at console.x.ai and retry. (Retrieval and "
-            "citations below are live; only the generated answer is unavailable.)"
+            "The LLM provider rejected the request — the API team has no credits "
+            "or licences yet. Add credits at the provider console and retry, or "
+            "point LLM_API_KEY/LLM_BASE_URL/LLM_MODEL at another OpenAI-compatible "
+            "endpoint. (Retrieval and citations below are live; only the generated "
+            "answer is unavailable.)"
         )
-    return GrokUnavailable(f"Grok API is unavailable: {msg}")
+    return GrokUnavailable(f"The LLM API is unavailable: {msg}")
 
 
 def chat(
@@ -64,21 +75,24 @@ def chat(
     *,
     temperature: float = 0.2,
     max_tokens: int | None = None,
+    timeout: float | None = None,
 ) -> str:
     """One-shot chat completion → full assistant text.
 
-    Raises ``GrokUnavailable`` on any API/network error.
+    Raises ``GrokUnavailable`` on any API/network error. ``timeout`` lets a
+    caller with a large prompt (e.g. compliance) wait longer than the default.
     """
     client = get_client()
     try:
-        resp = client.chat.completions.create(
-            model=settings.grok_model,
+        resp = client.with_options(timeout=timeout) if timeout else client
+        resp = resp.chat.completions.create(
+            model=settings.effective_llm_model,
             messages=messages,
             temperature=temperature,
             max_tokens=max_tokens or settings.max_tokens,
         )
     except OpenAIError as exc:
-        logger.warning("Grok chat call failed: %s", exc)
+        logger.warning("LLM chat call failed: %s", exc)
         raise _friendly_error(exc) from exc
     return resp.choices[0].message.content or ""
 
@@ -97,14 +111,14 @@ def stream_chat(
     client = get_client()
     try:
         stream = client.chat.completions.create(
-            model=settings.grok_model,
+            model=settings.effective_llm_model,
             messages=messages,
             temperature=temperature,
             max_tokens=max_tokens or settings.max_tokens,
             stream=True,
         )
     except OpenAIError as exc:
-        logger.warning("Grok stream open failed: %s", exc)
+        logger.warning("LLM stream open failed: %s", exc)
         raise _friendly_error(exc) from exc
 
     try:
@@ -116,5 +130,5 @@ def stream_chat(
             if text:
                 yield text
     except OpenAIError as exc:  # pragma: no cover - mid-stream network drop
-        logger.warning("Grok stream interrupted: %s", exc)
+        logger.warning("LLM stream interrupted: %s", exc)
         raise _friendly_error(exc) from exc

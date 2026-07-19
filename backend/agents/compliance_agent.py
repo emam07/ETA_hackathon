@@ -49,14 +49,21 @@ SYSTEM_PROMPT = (
     "Rules: a value that fails a hard requirement (e.g. lower kVA rating than "
     "specified) is CRITICAL + FAIL. A missing or ambiguous value is MAJOR + "
     "REVIEW. A parameter that meets the spec is MINOR + PASS. Always include the "
-    "parameters that PASS as well, so the report is complete."
+    "parameters that PASS as well, so the report is complete. The JSON MUST be "
+    "syntactically valid: every array element separated by a comma, every object "
+    "and the array closed with the correct bracket, no trailing commas. Do not "
+    "emit anything before or after the JSON object."
 )
 
 _VALID_SEVERITY = {"CRITICAL", "MAJOR", "MINOR"}
 _VALID_VERDICT = {"PASS", "FAIL", "REVIEW"}
 
 
-def _join_chunks(rows: list[dict], max_chars: int = 12000) -> str:
+def _join_chunks(rows: list[dict], max_chars: int = 8000) -> str:
+    # 8000 chars (~2k tokens each) keeps the combined spec+submittal prompt
+    # well within the free-tier model's comfortable window and returns fast;
+    # larger budgets stall the request. Truncate to the head — spec/submittal
+    # front-matter carries the key rated-capacity / standards / MTBF clauses.
     text = "\n".join(r["chunk_text"].strip() for r in rows)
     return text[:max_chars]
 
@@ -73,15 +80,44 @@ def build_messages(spec_text: str, submittal_text: str, category: str) -> list[d
     ]
 
 
+def _repair_json(raw: str) -> str:
+    """Best-effort repair of the most common LLM JSON mistakes:
+      * trailing commas before ``}`` or ``]`` (``",  }`` → ``"}``)
+      * missing commas between two string/array/object values or keys
+    Only applied when strict ``json.loads`` fails. Keeps repair conservative
+    so it never corrupts valid JSON.
+    """
+    import re
+
+    s = raw
+    # 1. trailing commas: ",}" or ",]" (with optional whitespace/newlines)
+    s = re.sub(r",(\s*[}\]])", r"\1", s)
+    # 2. missing comma between two closing constructs followed by an opening
+    #    one, e.g. `} "note"` / `] {` / `"pass"} "next"` — insert a comma.
+    s = re.sub(r'("|\}|\])\s+(\{|")', r"\1, \2", s)
+    return s
+
+
 def _extract_json(raw: str) -> dict:
-    """Pull the first JSON object out of a model response, fence-tolerant."""
-    fenced = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", raw, re.DOTALL)
+    """Pull the first JSON object out of a model response, fence-tolerant.
+
+    Tries strict ``json.loads`` first; on failure applies a tolerant repair
+    pass (trailing commas, missing commas) and retries. Raises ``json.JSONDecodeError``
+    if neither succeeds.
+    """
+    # Fenced ```json ... ``` block, greedy so multi-finding JSON isn't truncated.
+    fenced = re.search(r"```(?:json)?\s*(\{.*\})\s*```", raw, re.DOTALL)
     candidate = fenced.group(1) if fenced else None
     if candidate is None:
         start = raw.find("{")
         end = raw.rfind("}")
         candidate = raw[start : end + 1] if start != -1 and end != -1 else raw
-    return json.loads(candidate)
+    try:
+        return json.loads(candidate)
+    except json.JSONDecodeError:
+        # tolerate the common LLM JSON slips, then retry once
+        repaired = _repair_json(candidate)
+        return json.loads(repaired)
 
 
 def normalise_findings(data: dict) -> list[dict]:
@@ -132,13 +168,45 @@ async def run_check(
     import functools
 
     loop = asyncio.get_running_loop()
-    raw = await loop.run_in_executor(
-        None, functools.partial(grok_client.chat, messages, temperature=0.0, max_tokens=2048)
-    )
+
+    # 2048 tokens is too small for a ~16-finding report (~8k chars) — the model
+    # gets truncated mid-JSON, which surfaces as a "missing ',' delimiter" parse
+    # error. Give it plenty of room so the finding list completes.
+    max_tokens = 4096
+
+    def _call():
+        return grok_client.chat(messages, temperature=0.0, max_tokens=max_tokens, timeout=180)
+
+    def _parse_or_raise(raw_text: str) -> dict:
+        try:
+            return _extract_json(raw_text)
+        except (json.JSONDecodeError, ValueError) as exc:
+            logger.error("Compliance JSON parse failed. Raw response:\n%s", raw_text)
+            raise ValueError(f"could not parse compliance findings JSON: {exc}") from exc
+
+    raw = await loop.run_in_executor(None, _call)
     try:
-        data = _extract_json(raw)
-    except (json.JSONDecodeError, ValueError) as exc:
-        logger.error("Compliance JSON parse failed. Raw response:\n%s", raw)
-        raise ValueError(f"could not parse compliance findings JSON: {exc}") from exc
+        data = _parse_or_raise(raw)
+    except ValueError:
+        # Retry once with a stricter "ONLY valid JSON, no prose, no trailing
+        # commas" reminder appended to the user message.
+        retry_msgs = list(messages)
+        retry_msgs.append(
+            {
+                "role": "user",
+                "content": (
+                    "Your previous response was not valid JSON. Re-emit ONLY the "
+                    "complete findings object as minified JSON — no markdown, no "
+                    "commentary, no trailing commas. Ensure every array element is "
+                    "separated by a comma and every object is closed."
+                ),
+            }
+        )
+
+        def _retry_call():
+            return grok_client.chat(retry_msgs, temperature=0.0, max_tokens=max_tokens, timeout=180)
+
+        raw = await loop.run_in_executor(None, _retry_call)
+        data = _parse_or_raise(raw)
 
     return normalise_findings(data)

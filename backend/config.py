@@ -5,13 +5,32 @@ from functools import lru_cache
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+# NVIDIA AI Foundry (build.nvidia.com) free-tier OpenAI-compatible endpoint.
+# The OpenAI SDK works against this unchanged — only base_url + key differ.
+_DEFAULT_LLM_BASE_URL = "https://integrate.api.nvidia.com/v1"
+_DEFAULT_LLM_MODEL = "mistralai/mistral-small-4-119b-2603"
+
 
 class Settings(BaseSettings):
     # Loads from process env first; falls back to a local .env if present.
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
-    grok_api_key: str = "xai-placeholder"
+    # --- LLM provider (any OpenAI-compatible endpoint). Defaults to the
+    # NVIDIA free tier with Mistral Small 119B (fast, reliable JSON). To use
+    # xAI Grok instead: LLM_BASE_URL=https://api.x.ai/v1, LLM_MODEL=grok-4,
+    # LLM_API_KEY=xai-... To use OpenAI, Ollama, vLLM, etc. — adjust likewise.
+    llm_api_key: str = ""
+    llm_base_url: str = _DEFAULT_LLM_BASE_URL
+    llm_model: str = _DEFAULT_LLM_MODEL
+    max_tokens: int = 2048
+
+    # --- Legacy Grok env vars (spec §10.1) kept as fallback aliases: if
+    # LLM_API_KEY is unset but GROK_API_KEY is set, the effective LLM points at
+    # Grok. This keeps an existing Grok-only .env working without edits.
+    grok_api_key: str = ""
     grok_base_url: str = "https://api.x.ai/v1"
+    grok_model: str = "grok-4"
+
     database_url: str = "postgresql://epc:epc@postgres:5432/epcdb"
     redis_url: str = "redis://redis:6379/0"
 
@@ -24,11 +43,31 @@ class Settings(BaseSettings):
     #   {uploads_dir}/{project_id}/{filename}
     uploads_dir: str = "/app/uploads"
 
-    grok_model: str = "grok-4"
-    max_tokens: int = 2048
-
     # CORS origins allowed to call the API
     cors_origins: list[str] = ["http://localhost:3000", "http://127.0.0.1:3000"]
+
+    @property
+    def effective_llm_api_key(self) -> str:
+        """The API key actually used: LLM_API_KEY wins, else legacy GROK_API_KEY."""
+        return self.llm_api_key or self.grok_api_key or ""
+
+    @property
+    def effective_llm_base_url(self) -> str:
+        """Base URL matching whichever key is in effect."""
+        if self.llm_api_key:
+            return self.llm_base_url
+        if self.grok_api_key:
+            return self.grok_base_url
+        return self.llm_base_url
+
+    @property
+    def effective_llm_model(self) -> str:
+        """Model id matching whichever key is in effect."""
+        if self.llm_api_key:
+            return self.llm_model
+        if self.grok_api_key:
+            return self.grok_model
+        return self.llm_model
 
     @property
     def async_database_url(self) -> str:
