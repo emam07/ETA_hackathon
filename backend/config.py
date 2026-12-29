@@ -8,7 +8,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 # NVIDIA AI Foundry (build.nvidia.com) free-tier OpenAI-compatible endpoint.
 # The OpenAI SDK works against this unchanged — only base_url + key differ.
 _DEFAULT_LLM_BASE_URL = "https://integrate.api.nvidia.com/v1"
-_DEFAULT_LLM_MODEL = "mistralai/mistral-small-4-119b-2603"
+_DEFAULT_LLM_MODEL = "nvidia/nemotron-3.5-lightning-30b-a3b"
 
 
 class Settings(BaseSettings):
@@ -16,7 +16,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     # --- LLM provider (any OpenAI-compatible endpoint). Defaults to the
-    # NVIDIA free tier with Mistral Small 119B (fast, reliable JSON). To use
+    # NVIDIA free tier with Nemotron 3.5 Lightning 30B. To use
     # xAI Grok instead: LLM_BASE_URL=https://api.x.ai/v1, LLM_MODEL=grok-4,
     # LLM_API_KEY=xai-... To use OpenAI, Ollama, vLLM, etc. — adjust likewise.
     llm_api_key: str = ""
@@ -38,6 +38,11 @@ class Settings(BaseSettings):
     chunk_size: int = 500
     chunk_overlap: int = 100
     max_retrieval_chunks: int = 8
+
+    # Shared-secret login for this single-user demo deployment. Keep the
+    # secret in .env and never expose it through Vite's public environment.
+    api_auth_secret: str = ""
+    api_auth_cookie_secure: bool = False
 
     # Local volume where uploaded documents are stored:
     #   {uploads_dir}/{project_id}/{filename}

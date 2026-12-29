@@ -55,7 +55,7 @@
 
 ## [1:45–2:45] — The stack and why each piece
 
-**[On screen: a table — React/Vite/SSE · FastAPI · LangGraph · pgvector · sentence-transformers · NVIDIA NIM/Mistral · Celery + Redis]**
+**[On screen: a table — React/Vite/SSE · FastAPI · LangGraph · pgvector · sentence-transformers · NVIDIA NIM/Nemotron · Celery + Redis]**
 
 > A quick word on the stack, because each choice was deliberate.
 
@@ -74,9 +74,8 @@
 
 > For the LLM we made the client **provider-agnostic**. It speaks the
 > OpenAI-compatible protocol, so by changing three environment variables we can
-> point at any provider. Today it's the **NVIDIA AI Foundry free tier** running
-> Mistral Small 119 billion — we measured it at under a second to first token
-> and it returns clean JSON for the compliance findings.
+> point at any provider. Today it's the **NVIDIA AI Foundry** running
+> Nemotron 3.5 Lightning 30B, which generates the answers and compliance findings.
 
 > And **LangGraph** provides the multi-agent orchestrator — more on that in a
 > moment.
@@ -321,7 +320,7 @@
 
 | Claim | Verified value |
 |---|---|
-| Stack | 5 Docker containers; React+Vite+SSE, FastAPI, LangGraph, pgvector, sentence-transformers, NVIDIA NIM/Mistral |
+| Stack | 5 Docker containers; React+Vite+SSE, FastAPI, LangGraph, pgvector, sentence-transformers, NVIDIA NIM/Nemotron |
 | Demo project | "DC Mumbai Phase 1", client Reliance Data Infrastructure |
 | Indexed chunks | 169 total (UPS spec 30 / gen spec 11 / Eaton 16 / Cummins 15 / RFI 50 / schedule 37 / minutes 10) |
 | Embedding | all-MiniLM-L6-v2, 384-dim, local |
@@ -331,7 +330,6 @@
 | Compliance — good submittal | Gen-spec vs Cummins C2000 → 0 CRITICAL, mostly PASS, ~78% |
 | Schedule | 10 high-risk activities; top = "Main LV switchboard delivery" (risk 0.92) |
 | RFI | 50 total, 8 open (first open = RFI-007 mechanical/condensate) |
-| LLM latency | NVIDIA NIM + Mistral Small 119B → ~0.6s to first token |
 | Orchestrator | real compiled langgraph StateGraph; `/api/orchestrate` + `/api/orchestrate/graph` |
 
 ## Quick reference: moves that always work on camera

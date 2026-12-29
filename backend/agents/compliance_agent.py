@@ -113,29 +113,59 @@ def _extract_json(raw: str) -> dict:
         end = raw.rfind("}")
         candidate = raw[start : end + 1] if start != -1 and end != -1 else raw
     try:
-        return json.loads(candidate)
+        data = json.loads(candidate)
     except json.JSONDecodeError:
         # tolerate the common LLM JSON slips, then retry once
         repaired = _repair_json(candidate)
-        return json.loads(repaired)
+        data = json.loads(repaired)
+    if not isinstance(data, dict):
+        raise ValueError("compliance response must be a JSON object")
+    return data
 
 
 def normalise_findings(data: dict) -> list[dict]:
-    """Validate + clamp findings to the known enums; drop malformed rows."""
-    findings = []
-    for item in (data or {}).get("findings", []):
+    """Validate all model findings; never turn malformed output into a passing result."""
+    if not isinstance(data, dict) or not isinstance(data.get("findings"), list):
+        raise ValueError("compliance response must contain a findings array")
+    if not data["findings"]:
+        raise ValueError("compliance response contained no findings")
+
+    findings: list[dict] = []
+    for index, item in enumerate(data["findings"]):
         if not isinstance(item, dict):
-            continue
+            raise ValueError(f"finding {index + 1} must be an object")
+
+        parameter = item.get("parameter")
+        spec_value = item.get("spec_value")
+        submittal_value = item.get("submittal_value")
+        note = item.get("note", "")
+        if not all(
+            isinstance(value, str) and value.strip()
+            for value in (parameter, spec_value, submittal_value)
+        ):
+            raise ValueError(f"finding {index + 1} is missing required text values")
+        if not isinstance(note, str):
+            raise ValueError(f"finding {index + 1} note must be text")
+
         severity = str(item.get("severity", "")).upper().strip()
         verdict = str(item.get("verdict", "")).upper().strip()
+        if severity not in _VALID_SEVERITY:
+            raise ValueError(f"finding {index + 1} has an invalid severity")
+        if verdict not in _VALID_VERDICT:
+            raise ValueError(f"finding {index + 1} has an invalid verdict")
+        if (verdict == "PASS" and severity != "MINOR") or (
+            verdict == "FAIL" and severity == "MINOR"
+        ):
+            raise ValueError(f"finding {index + 1} has an inconsistent severity and verdict")
+
         findings.append(
             {
-                "parameter": str(item.get("parameter", "")).strip() or "Unspecified",
-                "spec_value": str(item.get("spec_value", "")).strip() or "—",
-                "submittal_value": str(item.get("submittal_value", "")).strip() or "—",
-                "severity": severity if severity in _VALID_SEVERITY else "MINOR",
-                "verdict": verdict if verdict in _VALID_VERDICT else "REVIEW",
-                "note": str(item.get("note", "")).strip(),
+                "parameter": parameter.strip(),
+                "spec_value": spec_value.strip(),
+                "submittal_value": submittal_value.strip(),
+                "severity": severity,
+                "verdict": verdict,
+                "note": note.strip(),
             }
         )
     return findings

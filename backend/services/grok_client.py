@@ -3,8 +3,8 @@ LLM client — provider-agnostic, OpenAI-compatible (spec section 3.2).
 
 Any OpenAI-compatible chat API works here by changing three env vars:
   * LLM_API_KEY / LLM_BASE_URL / LLM_MODEL
-Default: NVIDIA AI Foundry free tier with `mistralai/mistral-small-4-119b-2603`
-(fast, returns clean JSON). Legacy `GROK_API_KEY` / `GROK_BASE_URL` /
+Default: NVIDIA AI Foundry with `nvidia/nemotron-3.5-lightning-30b-a3b`.
+Legacy `GROK_API_KEY` / `GROK_BASE_URL` /
 `GROK_MODEL` are still honoured if `LLM_API_KEY` is unset (see config.py).
 
 This module provides:

@@ -52,7 +52,10 @@ def build_briefing(metrics: dict) -> str:
         {"role": "user", "content": user},
     ]
     try:
-        return grok_client.chat(messages, temperature=0.3, max_tokens=400).strip()
+        briefing = grok_client.chat(messages, temperature=0.3, max_tokens=400).strip()
+        if briefing:
+            return briefing
+        logger.warning("Risk briefing provider returned an empty response; using fallback")
     except grok_client.GrokUnavailable as exc:
         logger.info("Risk briefing falling back to template: %s", exc)
-        return _fallback_summary(metrics)
+    return _fallback_summary(metrics)

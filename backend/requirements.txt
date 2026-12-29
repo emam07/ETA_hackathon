@@ -3,6 +3,7 @@ fastapi==0.115.6
 uvicorn[standard]==0.34.0
 python-multipart==0.0.20
 sse-starlette==2.1.3
+httpx==0.29.0
 
 # --- Config / env ---
 python-dotenv==1.0.1
@@ -18,7 +19,7 @@ pgvector==0.3.6
 
 # --- Task queue / cache ---
 celery==5.4.0
-redis==5.2.1
+redis==6.1.0
 
 # --- LLM (xAI Grok, OpenAI-compatible API) ---
 openai==1.59.6
@@ -30,6 +31,8 @@ langchain-core==0.3.29
 
 # --- Embeddings (local, 384-dim) ---
 sentence-transformers==3.3.1
+# The local embedding model runs on CPU; avoid pulling unused CUDA runtimes.
+torch==2.16.0+cpu
 
 # --- Document parsing + tokenisation ---
 PyMuPDF==1.25.1

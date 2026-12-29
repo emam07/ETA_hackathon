@@ -18,8 +18,8 @@ unchanged. The graph routes; the endpoint streams.
 from __future__ import annotations
 
 import logging
-from collections.abc import AsyncIterator
 from enum import Enum
+import re
 from typing import Any, TypedDict
 
 from langgraph.graph import END, START, StateGraph
@@ -56,21 +56,17 @@ class OrchestratorState(TypedDict, total=False):
 # Intent detection — keyword heuristic, no LLM dependency (never blocks on a
 # dead/no-credits provider). Used only when the caller leaves ``intent`` unset.
 # --------------------------------------------------------------------------- #
-_COMPLIANCE_WORDS = (
-    "compliance", "comply", "conform", "deviation", "non-conformance",
-    "submittal", "compare", "vs", "spec", "specification",
-)
-_DASHBOARD_WORDS = (
-    "dashboard", "risk", "summary", "briefing", "health", "overview",
-    "status", "at risk", "critical findings", "schedule risk",
-)
-
-
 def _detect_intent(question: str) -> Intent:
-    q = question.lower()
-    if any(w in q for w in _DASHBOARD_WORDS):
+    q = " ".join(re.findall(r"[a-z0-9]+", question.lower()))
+    words = set(q.split())
+    if any(
+        phrase in q
+        for phrase in ("critical findings", "at risk", "schedule risk")
+    ) or words.intersection({"dashboard", "risk", "summary", "briefing", "health", "overview", "status"}):
         return Intent.DASHBOARD
-    if any(w in q for w in _COMPLIANCE_WORDS):
+    if words.intersection(
+        {"compliance", "comply", "conform", "deviation", "submittal", "compare"}
+    ) or "non conformance" in q or "non compliance" in q:
         return Intent.COMPLIANCE
     return Intent.RAG
 
@@ -95,7 +91,10 @@ def route(intent: Intent) -> str:
 async def classify_node(state: OrchestratorState) -> OrchestratorState:
     """Classify intent if the caller did not specify it explicitly."""
     if state.get("intent") is None:
-        state["intent"] = _detect_intent(state.get("question") or "")
+        detected = _detect_intent(state.get("question") or "")
+        if detected is Intent.DASHBOARD and not isinstance(state.get("metrics"), dict):
+            detected = Intent.RAG
+        state["intent"] = detected
     return state
 
 
@@ -137,10 +136,14 @@ async def dashboard_node(state: OrchestratorState) -> OrchestratorState:
 
     from agents import risk_aggregator
 
+    metrics = state.get("metrics")
+    if not isinstance(metrics, dict):
+        raise ValueError("dashboard intent requires a metrics object")
+
     # build_briefing is sync and may block on the LLM — offload to a thread,
     # exactly as routes.py does, so the event loop is never blocked.
     state["response"] = await asyncio.get_running_loop().run_in_executor(
-        None, risk_aggregator.build_briefing, state["metrics"]
+        None, risk_aggregator.build_briefing, metrics
     )
     return state
 

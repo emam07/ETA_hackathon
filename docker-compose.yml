@@ -5,9 +5,9 @@ services:
     environment:
       POSTGRES_DB: epcdb
       POSTGRES_USER: epc
-      POSTGRES_PASSWORD: epc
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -20,7 +20,7 @@ services:
     image: redis:7-alpine
     container_name: epc-redis
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -35,13 +35,13 @@ services:
     env_file:
       - .env
     environment:
-      DATABASE_URL: postgresql://epc:epc@postgres:5432/epcdb
+      DATABASE_URL: "postgresql://epc:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/epcdb"
       REDIS_URL: redis://redis:6379/0
       # Windows/WSL2 bind mounts do not propagate inotify events, so uvicorn
       # --reload never sees host edits. Force watchfiles to poll instead.
       WATCHFILES_FORCE_POLLING: "true"
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     volumes:
       - ./backend:/app
       - ./data:/app/data
@@ -62,7 +62,7 @@ services:
     env_file:
       - .env
     environment:
-      DATABASE_URL: postgresql://epc:epc@postgres:5432/epcdb
+      DATABASE_URL: "postgresql://epc:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/epcdb"
       REDIS_URL: redis://redis:6379/0
     volumes:
       - ./backend:/app
@@ -74,7 +74,7 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
-    command: celery -A celery_app.celery worker --loglevel=info
+    command: celery -A celery_app.celery worker --loglevel=info --concurrency=1
 
   frontend:
     build:
@@ -82,7 +82,7 @@ services:
       dockerfile: Dockerfile
     container_name: epc-frontend
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     volumes:
       - ./frontend:/app
       - /app/node_modules

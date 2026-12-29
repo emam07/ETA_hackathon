@@ -59,7 +59,7 @@ export interface ComplianceSummary {
   passed: number;
   critical: number;
   major: number;
-  compliance_score: number;
+  compliance_score: number | null;
 }
 
 export interface ComplianceResult {
@@ -79,9 +79,9 @@ export interface ScheduleActivity {
 
 export interface DashboardData {
   project: { id: string; name: string; client: string | null };
-  health_score: number;
-  compliance_score: number;
-  schedule_score: number;
+  health_score: number | null;
+  compliance_score: number | null;
+  schedule_score: number | null;
   document_count: number;
   critical_findings: number;
   major_findings: number;
@@ -92,7 +92,7 @@ export interface DashboardData {
 }
 
 async function getJSON<T>(path: string): Promise<T> {
-  const res = await fetch(`${API_BASE}${path}`);
+  const res = await fetch(`${API_BASE}${path}`, { credentials: "include" });
   if (!res.ok) {
     throw new Error(`${res.status} ${res.statusText}`);
   }
@@ -104,6 +104,7 @@ async function postJSON<T>(path: string, body: unknown): Promise<T> {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
+    credentials: "include",
   });
   if (!res.ok) {
     let detail = `${res.status} ${res.statusText}`;
@@ -135,6 +136,7 @@ async function streamChat(
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ project_id: projectId, question }),
+    credentials: "include",
   });
   if (!res.ok || !res.body) {
     throw new Error(`chat failed: ${res.status} ${res.statusText}`);
@@ -182,6 +184,11 @@ export const api = {
   base: API_BASE,
   health: () => getJSON<HealthResponse>("/api/health"),
   dbHealth: () => getJSON<DbHealthResponse>("/api/health/db"),
+  authSession: () => getJSON<{ authenticated: boolean }>("/api/auth/session"),
+  login: (secret: string) =>
+    postJSON<{ authenticated: boolean }>("/api/auth/login", { secret }),
+  logout: () =>
+    postJSON<{ authenticated: boolean }>("/api/auth/logout", {}),
 
   listProjects: () => getJSON<Project[]>("/api/projects"),
   listDocuments: (projectId: string) =>
@@ -195,8 +202,18 @@ export const api = {
     const res = await fetch(`${API_BASE}/api/documents/upload`, {
       method: "POST",
       body: form,
+      credentials: "include",
     });
-    if (!res.ok) throw new Error(`upload failed: ${res.status}`);
+    if (!res.ok) {
+      let detail = `upload failed: ${res.status} ${res.statusText}`;
+      try {
+        const data = await res.json();
+        if (data?.detail) detail = data.detail;
+      } catch {
+        // Keep the HTTP failure visible when the response is not JSON.
+      }
+      throw new Error(detail);
+    }
     return (await res.json()) as { document_id: string; status: string };
   },
 

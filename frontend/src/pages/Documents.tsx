@@ -18,6 +18,7 @@ export function Documents() {
   const [docs, setDocs] = useState<DocumentItem[]>([]);
   const [docType, setDocType] = useState("spec");
   const [uploading, setUploading] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const refresh = useCallback(async (pid: string) => {
@@ -48,9 +49,12 @@ export function Documents() {
   async function onUpload(file: File) {
     if (!projectId) return;
     setUploading(true);
+    setUploadError(null);
     try {
       await api.uploadDocument(projectId, file, docType);
       await refresh(projectId);
+    } catch (error) {
+      setUploadError(error instanceof Error ? error.message : String(error));
     } finally {
       setUploading(false);
       if (fileRef.current) fileRef.current.value = "";
@@ -98,6 +102,11 @@ export function Documents() {
           </Button>
         </CardContent>
       </Card>
+      {uploadError && (
+        <p role="alert" className="rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">
+          {uploadError}
+        </p>
+      )}
 
       <Card>
         <CardHeader>

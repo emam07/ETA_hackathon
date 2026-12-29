@@ -23,6 +23,7 @@ celery.conf.update(
     accept_content=["json"],
     task_track_started=True,
     timezone="UTC",
+    broker_connection_retry_on_startup=True,
 )
 
 

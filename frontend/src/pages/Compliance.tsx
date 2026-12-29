@@ -141,7 +141,11 @@ export function Compliance() {
       {summary && findings.length > 0 && (
         <>
           <div className="grid gap-4 sm:grid-cols-4">
-            <ScoreCard label="Compliance Score" value={`${summary.compliance_score}%`} tone="primary" />
+            <ScoreCard
+              label="Compliance Score"
+              value={summary.compliance_score === null ? "Not evaluated" : `${summary.compliance_score}%`}
+              tone="primary"
+            />
             <ScoreCard label="Critical" value={summary.critical} tone="critical" />
             <ScoreCard label="Major" value={summary.major} tone="major" />
             <ScoreCard label="Passed" value={`${summary.passed}/${summary.total}`} tone="pass" />

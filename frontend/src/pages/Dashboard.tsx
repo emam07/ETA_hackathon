@@ -3,7 +3,8 @@ import { Loader2, Activity, ShieldCheck, CalendarClock, FileText, AlertCircle } 
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { api, getDefaultProject, type DashboardData } from "@/lib/api";
 
-function scoreTone(score: number): string {
+function scoreTone(score: number | null): string {
+  if (score === null || !Number.isFinite(score)) return "text-muted-foreground";
   if (score >= 80) return "text-emerald-600 dark:text-emerald-400";
   if (score >= 60) return "text-amber-600 dark:text-amber-400";
   return "text-red-600 dark:text-red-400";
@@ -54,23 +55,27 @@ export function Dashboard() {
             <MetricCard
               icon={Activity}
               label="Health Score"
-              value={`${data.health_score}%`}
+              value={data.health_score === null ? "—" : `${data.health_score}%`}
               tone={scoreTone(data.health_score)}
-              sub="Weighted compliance + schedule"
+              sub={data.health_score === null ? "Not enough data to evaluate" : "Weighted compliance + schedule"}
             />
             <MetricCard
               icon={ShieldCheck}
               label="Compliance Score"
-              value={`${data.compliance_score}%`}
+              value={data.compliance_score === null ? "—" : `${data.compliance_score}%`}
               tone={scoreTone(data.compliance_score)}
-              sub={`${data.critical_findings} critical · ${data.major_findings} major`}
+              sub={data.compliance_score === null
+                ? "No completed compliance analysis"
+                : `${data.critical_findings} critical · ${data.major_findings} major`}
             />
             <MetricCard
               icon={CalendarClock}
               label="Schedule Health"
-              value={`${data.schedule_score}%`}
+              value={data.schedule_score === null ? "—" : `${data.schedule_score}%`}
               tone={scoreTone(data.schedule_score)}
-              sub={`${data.at_risk_activities} activities at risk`}
+              sub={data.schedule_score === null
+                ? "No schedule activities"
+                : `${data.at_risk_activities} activities at risk`}
             />
             <MetricCard
               icon={FileText}

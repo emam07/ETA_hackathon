@@ -1,16 +1,8 @@
-import { LayoutDashboard, FileText, MessageSquare, ShieldCheck, CalendarClock } from "lucide-react";
+import { CalendarClock, FileText, LayoutDashboard, LogOut, MessageSquare, ShieldCheck } from "lucide-react";
 import { NavLink } from "react-router-dom";
 import { cn } from "@/lib/utils";
 
-const NAV = [
-  { to: "/", label: "Dashboard", icon: LayoutDashboard, end: true },
-  { to: "/documents", label: "Documents", icon: FileText, end: false },
-  { to: "/copilot", label: "AI Copilot", icon: MessageSquare, end: false },
-  { to: "/compliance", label: "Compliance", icon: ShieldCheck, end: false },
-  { to: "/schedule", label: "Schedule Risk", icon: CalendarClock, end: false },
-];
-
-export function Sidebar() {
+export function Sidebar({ onLogout }: { onLogout: () => void }) {
   return (
     <aside className="flex h-screen w-64 shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground">
       <div className="flex items-center gap-2 px-5 py-5">
@@ -47,7 +39,22 @@ export function Sidebar() {
       <div className="border-t border-sidebar-border px-5 py-4 text-xs text-sidebar-foreground/50">
         <div>DC Mumbai Phase 1</div>
         <div>Reliance Data Infrastructure</div>
+        <button
+          type="button"
+          onClick={onLogout}
+          className="mt-4 inline-flex items-center gap-2 text-sidebar-foreground/70 hover:text-sidebar-foreground"
+        >
+          <LogOut className="h-4 w-4" /> Sign out
+        </button>
       </div>
     </aside>
   );
 }
+
+const NAV = [
+  { to: "/", label: "Dashboard", icon: LayoutDashboard, end: true },
+  { to: "/documents", label: "Documents", icon: FileText, end: false },
+  { to: "/copilot", label: "AI Copilot", icon: MessageSquare, end: false },
+  { to: "/compliance", label: "Compliance", icon: ShieldCheck, end: false },
+  { to: "/schedule", label: "Schedule Risk", icon: CalendarClock, end: false },
+];

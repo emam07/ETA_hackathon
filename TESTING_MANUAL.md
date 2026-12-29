@@ -23,14 +23,33 @@ risk, open RFIs, AI daily briefing). There is one demo project:
 
 The AI text generation (answers, compliance findings, briefing) is supplied by
 an **OpenAI-compatible LLM — provider-agnostic**. The default deployment uses the
-**NVIDIA AI Foundry free tier** (base `https://integrate.api.nvidia.com/v1`, key
-`nvapi-...` from build.nvidia.com) with model **`mistralai/mistral-small-4-119b-2603`**
-— fast (~5s) and returns clean JSON for compliance. Swap providers with three env
+**NVIDIA AI Foundry** (base `https://integrate.api.nvidia.com/v1`, key
+`nvapi-...` from build.nvidia.com) with model **`nvidia/nemotron-3.5-lightning-30b-a3b`**.
+Swap providers with three env
 vars in `.env`: `LLM_API_KEY`, `LLM_BASE_URL`, `LLM_MODEL` (xAI Grok, OpenAI,
 Ollama, etc. all work). Legacy `GROK_*` vars are a fallback when `LLM_API_KEY`
 is empty. Retrieval, citations, metrics and the schedule/risk tables are 100%
 local and work with or without the LLM. A **real LangGraph orchestrator** routes
 each request to the RAG, Compliance, or Dashboard agent.
+
+---
+
+## 0b. Sign in before testing API/UI features
+
+The browser and all business API routes require a shared-secret session. Set
+`API_AUTH_SECRET` in `.env` to a private value of at least 32 characters; do not
+put it in a `VITE_*` setting or commit it. The browser presents a sign-in form
+and keeps the resulting session in an HttpOnly, SameSite cookie. The liveness
+endpoint `/api/health` remains public; other `/api` routes require that cookie.
+For automated regression checks run:
+
+```powershell
+docker compose exec backend python -m unittest discover -s tests -v
+```
+
+Uploads are limited to 25 MB, checked against their declared format, and Office
+archives are bounded before parsing. The PDF/DOCX/XLSX type field accepts only
+the documented values.
 
 ---
 
@@ -106,6 +125,9 @@ docker compose exec backend python scripts/seed_demo.py
 #    http://localhost:3000
 ```
 
+On first open, sign in with the `API_AUTH_SECRET` from your local `.env`.
+`API_AUTH_COOKIE_SECURE=true` is required when the app is served over HTTPS.
+
 Expected from `seed_demo.py` (the last line tells you the system is ready):
 ```
 ✓ DC-SPEC-UPS-001.pdf — 30 chunks indexed
@@ -124,6 +146,10 @@ All documents ready. Total chunks: 169
 ---
 
 ## 3. Verify the stack before touching the UI
+
+The API examples below require a signed-in session except for `/api/health`.
+Sign in through the browser first, or use an authenticated PowerShell web
+session for direct API calls.
 
 Open a PowerShell and run these. Every one has an expected value to compare against.
 
@@ -306,6 +332,9 @@ the dependencies populated (e.g. CRAC install depends on "Chilled water piping")
 | Method | Endpoint | Purpose | Verify with |
 |---|---|---|---|
 | GET | `/api/health` | Process alive | curl in §3 |
+| POST | `/api/auth/login` | Exchange the shared secret for an HttpOnly session cookie | Browser sign-in |
+| GET | `/api/auth/session` | Check whether the session is valid | Browser startup |
+| POST | `/api/auth/logout` | Clear the session cookie | Sidebar sign-out |
 | GET | `/api/health/db` | DB + pgvector + all tables migrated | curl in §3 |
 | POST | `/api/projects` | Create a project workspace | seed_demo creates the demo project |
 | GET | `/api/projects` | List projects (UI uses first as demo project) | curl in §3 |
@@ -412,10 +441,9 @@ summary / briefing / health` → dashboard; otherwise → RAG.
   and restart the backend.
 - **Compliance returns a 503 with the "no credits" message** → same LLM block as
   above. The compliance findings cannot be generated without a reachable LLM.
-- **Slow/hanging answers** → if `LLM_MODEL` is a slow reasoning model (e.g.
-  `z-ai/glm-5.2` on the free tier was measured at 45s+ timeouts), switch to a
-  faster model on the same `nvapi-` key, e.g. `mistralai/mistral-small-4-119b-2603`
-  (~5s).
+- **Slow/hanging answers** → check that the configured model is available for
+  your NVIDIA API key, or switch `LLM_BASE_URL` and `LLM_MODEL` to another
+  OpenAI-compatible provider/model.
 - **"Pending migration" on Dashboard** → migrations weren't applied:
   `docker compose exec backend alembic upgrade head`.
 - **Chunk counts lower than §1** → a doc was re-ingested while stale or the source
